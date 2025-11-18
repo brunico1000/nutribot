@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NutriBot Avançado</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>NutriBot Pro</h1>
+    <div class="header-actions">
+      <button id="btn-clear" title="Limpar chat">Limpar</button>
+      <button id="toggle-theme" title="Alternar tema">Dark</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel">
+      <h2>Ferramentas Rápidas</h2>
+
+      <section class="tool">
+        <h3>Cálculo de Calorias</h3>
+        <label>Sexo</label>
+        <select id="sex">
+          <option value="masculino">Masculino</option>
+          <option value="feminino">Feminino</option>
+        </select>
+        <label>Peso (kg)</label>
+        <input id="weight" type="number" step="0.1" />
+        <label>Altura (cm)</label>
+        <input id="height" type="number" />
+        <label>Idade</label>
+        <input id="age" type="number" />
+        <label>Nível de atividade</label>
+        <select id="activity">
+          <option value="sedentario">Sedentário</option>
+          <option value="levemente ativo">Levemente ativo</option>
+          <option value="moderadamente ativo">Moderadamente ativo</option>
+          <option value="muito ativo">Muito ativo</option>
+          <option value="extremamente ativo">Extremamente ativo</option>
+        </select>
+        <button id="btn-calc">Calcular TMB/TDEE</button>
+        <div id="calc-result" class="meta"></div>
+      </section>
+
+      <section class="tool">
+        <h3>Gerar Plano Rápido</h3>
+        <label>Objetivo</label>
+        <input id="objective" placeholder="ex.: perda de peso, ganho de massa" />
+        <label>Calorias alvo (opcional)</label>
+        <input id="calories" placeholder="ex.: 2000" />
+        <label>Preferências</label>
+        <input id="preferences" placeholder="ex.: vegetariano, sem lactose" />
+        <label>Restrições</label>
+        <input id="restrictions" placeholder="ex.: glúten" />
+        <button id="btn-plan">Gerar Plano</button>
+      </section>
+
+      <section class="tool">
+        <h3>Sugestões Rápidas</h3>
+        <div class="chips">
+          <button class="chip">Sugestão de cardápio</button>
+          <button class="chip">Receita saudável</button>
+          <button class="chip">Dica para lanches</button>
+          <button class="chip">Como aumentar proteína</button>
+        </div>
+      </section>
+
+      <p class="disclaimer">
+        <strong>Aviso:</strong> Esta ferramenta fornece orientação geral. Não substitui consulta médica.
+      </p>
+    </aside>
+
+    <section class="chat-area">
+      <div id="chat-box" class="chat-box">
+        <!-- mensagens iniciais do servidor serão injetadas pelo template -->
+        {% for msg in chat %}
+          {% if msg.role == "user" %}
+            <div class="bubble user">{{ msg.content }}</div>
+          {% else %}
+            <div class="bubble ai">{{ msg.content }}</div>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <div id="typing" class="typing" style="display:none;">NutriBot está digitando…</div>
+
+      <form id="chat-form" class="input-area" onsubmit="return false;">
+        <input id="input-msg" type="text" placeholder="Digite sua pergunta sobre nutrição..." autocomplete="off" />
+        <button id="send-btn" class="btn-send">Enviar</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    // utilidades
+    const chatBox = document.getElementById("chat-box");
+    const inputMsg = document.getElementById("input-msg");
+    const sendBtn = document.getElementById("send-btn");
+    const typingEl = document.getElementById("typing");
+    const btnClear = document.getElementById("btn-clear");
+    const toggleThemeBtn = document.getElementById("toggle-theme");
+
+    // enviar mensagem via AJAX
+    async function sendMessage(text) {
+      if (!text) return;
+      appendBubble("user", text);
+      inputMsg.value = "";
+      showTyping(true);
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text })
+        });
+        const data = await res.json();
+        if (data.error) {
+          appendBubble("ai", "Erro: " + data.error);
+        } else {
+          appendBubble("ai", data.reply);
+        }
+      } catch (e) {
+        appendBubble("ai", "Erro de conexão: " + e.message);
+      } finally {
+        showTyping(false);
+        scrollChatToBottom();
+      }
+    }
+
+    function appendBubble(role, text) {
+      const div = document.createElement("div");
+      div.className = "bubble " + (role === "user" ? "user" : "ai");
+      div.innerText = text;
+      chatBox.appendChild(div);
+    }
+
+    function showTyping(show) {
+      typingEl.style.display = show ? "block" : "none";
+    }
+
+    function scrollChatToBottom() {
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    // enviar com Enter
+    inputMsg.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendBtn.click();
+      }
+    });
+
+    sendBtn.addEventListener("click", () => {
+      const text = inputMsg.value.trim();
+      if (text) sendMessage(text);
+    });
+
+    // limpar histórico
+    btnClear.addEventListener("click", async () => {
+      await fetch("/api/clear", { method: "POST" });
+      chatBox.innerHTML = "";
+      appendBubble("ai", "Chat limpo. Como posso ajudar agora?");
+    });
+
+    // calculadora TMB/TDEE
+    document.getElementById("btn-calc").addEventListener("click", async () => {
+      const sex = document.getElementById("sex").value;
+      const weight = document.getElementById("weight").value;
+      const height = document.getElementById("height").value;
+      const age = document.getElementById("age").value;
+      const activity = document.getElementById("activity").value;
+
+      const res = await fetch("/api/calc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sex, weight, height, age, activity })
+      });
+      const data = await res.json();
+      if (data.error) {
+        document.getElementById("calc-result").innerText = "Erro: " + data.error;
+      } else {
+        document.getElementById("calc-result").innerText = `TMB: ${data.tmb} kcal/dia · TDEE (estimado): ${data.tdee} kcal/dia`;
+      }
+    });
+
+    // gerar plano rápido
+    document.getElementById("btn-plan").addEventListener("click", async () => {
+      const objective = document.getElementById("objective").value;
+      const calories = document.getElementById("calories").value || null;
+      const preferences = document.getElementById("preferences").value;
+      const restrictions = document.getElementById("restrictions").value;
+
+      appendBubble("user", `Gerar plano: objetivo=${objective || "não informado"}, calorias=${calories || "auto"}`);
+      showTyping(true);
+
+      const res = await fetch("/api/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ objective, calories, preferences, restrictions })
+      });
+      const data = await res.json();
+      showTyping(false);
+      if (data.error) {
+        appendBubble("ai", "Erro: " + data.error);
+      } else {
+        appendBubble("ai", data.plan);
+      }
+      scrollChatToBottom();
+    });
+
+    // chips de sugestão
+    document.querySelectorAll(".chip").forEach(ch => {
+      ch.addEventListener("click", () => {
+        const text = ch.innerText;
+        sendMessage(text);
+      });
+    });
+
+    // toggle tema
+    toggleThemeBtn.addEventListener("click", () => {
+      document.body.classList.toggle("dark");
+      toggleThemeBtn.innerText = document.body.classList.contains("dark") ? "Light" : "Dark";
+    });
+    
+    // auto-scroll inicial
+    scrollChatToBottom();
+  </script>
+</body>
+</html>
